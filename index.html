@@ -217,24 +217,24 @@ const DUST = 90;
 
 function init() {
   rose = program(`
-    attribute vec2 start, swirl; attribute vec3 target, from, to; attribute vec2 extra;
+    attribute vec2 start, swirl; attribute vec3 target, from, to, top, topCol; attribute vec2 extra;
     uniform float t, scale, zoom; uniform vec2 offset, res; varying vec3 col;
     void main(){
       float p = clamp((t - 5.0 - extra.x) / 2.6, 0.0, 1.0); p = p*p*(3.0 - 2.0*p);
       float a = max(t - 5.0, 0.0) * 0.25 * extra.y, c = cos(a), s = sin(a);
-      float r = length(target.xz);
-      vec2 flat0 = target.xz * (1.0 + zoom*extra.y*75.0*max(0.0, 1.0 - r/190.0)/max(r, 1.0));
-      float x = flat0.x*c - flat0.y*s, z = flat0.x*s + flat0.y*c;
+      float x = target.x*c - target.z*s, z = target.x*s + target.z*c;
       vec2 end = vec2(360.0 + x*1.1, 500.0 + (target.y + z*0.4*extra.y)*1.1);
-      end = mix(end, vec2(360.0 + x*1.85, 640.0 + z*1.85), zoom);
+      end = mix(end, vec2(360.0, 640.0) + vec2(top.x*c - top.y*s, top.x*s + top.y*c)*1.9, zoom);
       vec2 pos = mix(start, end, p) + swirl * sin(3.14159*p);
       vec2 n = (offset + pos*scale) / res * 2.0 - 1.0;
-      float depth = mix(-z/300.0, extra.y > 0.5 ? (target.y - 20.0)/250.0 : 0.95, zoom);
+      float depth = mix(-z/300.0, top.z, zoom);
       gl_Position = vec4(n.x, -n.y, depth*p, 1.0);
-      gl_PointSize = max(1.0, (1.7 + 0.9*zoom)*scale);
+      gl_PointSize = max(1.0, (1.7 + 3.6*zoom)*scale);
       col = mix(from, to * (1.0 + extra.y*z/600.0*(1.0 - zoom)), p);
-      col = mix(col, vec3(0.02, 0.012, 0.016), zoom*max(1.0 - extra.y, step(to.r, to.g)));
-    }`, `varying vec3 col; void main(){ gl_FragColor = vec4(col, 1.0); }`);
+      col = mix(col, topCol, zoom*p);
+    }`, `uniform float zoom; varying vec3 col; void main(){
+      if (zoom > 0.3 && length(gl_PointCoord - 0.5) > 0.5) discard;
+      gl_FragColor = vec4(col, 1.0); }`);
 
   dust = program(`
     attribute vec4 d; uniform float t, scale; uniform vec2 res; varying vec3 col;
@@ -260,7 +260,36 @@ function init() {
     if (img[i] + img[i + 1] + img[i + 2] < 400) ink.push([x, y]);
   }
 
-  const data = new Float32Array(N * 15);
+  // view from above: cupped petals in a golden-angle spiral, outer first
+  const PETALS = 24, size = i => 188 - 140 * Math.pow(i / (PETALS - 1), .85);
+  let area = 0; for (let i = 0; i < PETALS; i++) area += size(i) ** 2;
+  const tone = Array.from({ length: PETALS }, () => .86 + rnd() * .28);
+  function fromAbove() {
+    let i = 0, pick = rnd() * area;
+    while (i < PETALS - 1 && (pick -= size(i) ** 2) > 0) i++;
+    const R = size(i), v = rnd() * 2 - 1, u = Math.sqrt(rnd());
+    const th = i * 2.39996 + v * 1.0;
+    const edge = R * Math.sqrt(1 - .42 * v * v) * (1 + .035 * Math.sin(v * 8 + i * 3));
+    const rad = edge * (.25 + .75 * u) + gauss() * (1 + 4.5 * u ** 6);  // feathery rim
+    const lip = Math.pow(Math.max(0, (u - .72) / .28), 2);          // soft velvet highlight
+    const s = (.1 + .76 * u ** 2.4) * tone[i] * (1 - .35 * v * v) * (.82 + rnd() * .36);
+    return [rad * Math.cos(th), rad * Math.sin(th), .7 - 1.4 * i / PETALS - .05 * u + .09 * v * v,
+      Math.min(1, .77 * s + .24 * lip), .05 * s + .2 * lip, .17 * s + .22 * lip];
+  }
+
+  const ids = P.map((q, k) => k).filter(k => P[k][6] && P[k][3] > P[k][4]);
+  const rings = (list, x, y) => {
+    list.sort((a, b) => Math.hypot(x(a), y(a)) - Math.hypot(x(b), y(b)));
+    const n = Math.ceil(list.length / 12), out = [];
+    for (let j = 0; j < list.length; j += n)
+      out.push(...list.slice(j, j + n).sort((a, b) => Math.atan2(y(a), x(a)) - Math.atan2(y(b), x(b))));
+    return out;
+  };
+  const tops = ids.map(fromAbove), above = [];
+  const from = rings(ids.slice(), k => P[k][0], k => P[k][2]);
+  rings(tops.map((q, j) => j), j => tops[j][0], j => tops[j][1]).forEach((j, n) => above[from[n]] = tops[j]);
+
+  const data = new Float32Array(N * 21);
   P.forEach(([x, y, z, r, g, b, turn], k) => {
     let sx, sy;
     if (ink.length && rnd() < .25) [sx, sy] = ink[rnd() * ink.length | 0];
@@ -268,7 +297,8 @@ function init() {
     const i = ((sy | 0) * W + (sx | 0)) * 4;
     data.set([sx, sy, gauss() * 130, gauss() * 130, x, y, z,
       img[i] / 255, img[i + 1] / 255, img[i + 2] / 255, r / 255, g / 255, b / 255,
-      (sy - CARD[1]) / (CARD[3] - CARD[1]) * 1.2 + rnd() * .5, turn], k * 15);
+      (sy - CARD[1]) / (CARD[3] - CARD[1]) * 1.2 + rnd() * .5, turn,
+      ...(above[k] || [x, z, .95, .02, .012, .016])], k * 21);
   });
   roseBuf = buffer(data);
   dustBuf = buffer(Float32Array.from({ length: DUST * 4 }, rnd));
@@ -301,15 +331,20 @@ function drawUI(t) {
   }
   if (zoom > .55) {
     ctx.globalAlpha = (zoom - .55) / .45;
-    const glow = ctx.createRadialGradient(360, 640, 20, 360, 640, 150);
-    glow.addColorStop(0, "rgba(20,2,6,.92)"); glow.addColorStop(1, "rgba(20,2,6,0)");
-    ctx.fillStyle = glow; ctx.fillRect(210, 490, 300, 300);
+    const glow = ctx.createRadialGradient(360, 640, 10, 360, 640, 210);
+    glow.addColorStop(0, "rgba(30,1,8,.85)"); glow.addColorStop(.55, "rgba(30,1,8,.55)"); glow.addColorStop(1, "rgba(30,1,8,0)");
+    ctx.fillStyle = glow; ctx.fillRect(150, 430, 420, 420);
     ctx.textAlign = "center"; ctx.textBaseline = "middle";
-    ctx.fillStyle = "#ffe3de"; ctx.shadowColor = "#ff4060"; ctx.shadowBlur = 14;
-    let size = 44;
-    do ctx.font = "italic " + size-- + "px Georgia, serif";
-    while (size > 16 && SECRET.some(l => ctx.measureText(l).width > 220));
-    SECRET.forEach((l, i) => ctx.fillText(l, 360, 640 + (i - (SECRET.length - 1) / 2) * 56));
+    ctx.fillStyle = "#ffe2a6"; ctx.shadowColor = "#000"; ctx.shadowBlur = 12 * scale;
+    const write = (text, y, size, max) => {
+      do ctx.font = "italic " + size-- + "px 'Snell Roundhand', 'Dancing Script', Georgia, serif";
+      while (size > 16 && ctx.measureText(text).width > max);
+      ctx.fillText(text, 360, y); ctx.fillText(text, 360, y);
+    };
+    write(SECRET[0], 622, 64, 280);
+    ctx.fillRect(312, 668, 34, 1.5); ctx.fillRect(374, 668, 34, 1.5);
+    ctx.save(); ctx.translate(360, 668); ctx.rotate(Math.PI / 4); ctx.fillRect(-4, -4, 8, 8); ctx.restore();
+    write(SECRET.slice(1).join(" "), 706, 36, 240);
     ctx.shadowBlur = 0;
   }
   ctx.globalAlpha = 1;
@@ -343,7 +378,7 @@ function loop(now) {
   if (time >= GO) {
     gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL);
     gl.useProgram(rose);
-    bind(rose, roseBuf, 15, [["start", 2], ["swirl", 2], ["target", 3], ["from", 3], ["to", 3], ["extra", 2]]);
+    bind(rose, roseBuf, 21, [["start", 2], ["swirl", 2], ["target", 3], ["from", 3], ["to", 3], ["extra", 2], ["top", 3], ["topCol", 3]]);
     uniform(rose, time - GO + 5);
     gl.uniform1f(gl.getUniformLocation(rose, "zoom"), zoom);
     gl.uniform2f(gl.getUniformLocation(rose, "offset"), ox, oy);
