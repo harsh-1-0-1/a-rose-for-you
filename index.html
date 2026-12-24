@@ -5,8 +5,6 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#050304">
 <title>For You</title>
-<meta property="og:title" content="A letter for you">
-<meta property="og:description" content="Tap to open.">
 <style>
   *{margin:0;padding:0;box-sizing:border-box}
   html,body{width:100%;height:100%;overflow:hidden;background:#050304;touch-action:none;
@@ -17,6 +15,25 @@
     font:14px "Courier New",Courier,monospace;opacity:0;pointer-events:none;transition:opacity .6s}
   #replay.on{opacity:1;pointer-events:auto}
   #msg{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+  #env{position:fixed;inset:0;overflow:hidden}
+  #env>*{position:absolute;left:0;top:0}
+  #back{background:#5e1420;border-radius:6px;box-shadow:0 18px 50px #000,0 0 80px #3a0a1455;z-index:1}
+  #paper{width:600px;height:580px;z-index:2;transform-origin:0 0;transition:transform .9s cubic-bezier(.45,.05,.25,1)}
+  #front{z-index:3;filter:drop-shadow(0 -2px 3px #0007)}
+  #flap{z-index:4;transform-origin:top;transition:transform .8s ease-in-out;filter:drop-shadow(0 3px 3px #0008)}
+  #seal{z-index:5;background:none;border:0;padding:0;cursor:pointer;animation:beat 1.8s ease-in-out infinite}
+  #seal svg{position:absolute;inset:0;width:100%;height:100%;transition:transform .7s,opacity .7s}
+  #seal .l{clip-path:polygon(0 0,54% 0,45% 30%,56% 52%,44% 74%,50% 100%,0 100%)}
+  #seal .r{clip-path:polygon(54% 0,100% 0,100% 100%,50% 100%,44% 74%,56% 52%,45% 30%)}
+  #seal.broken{animation:none;pointer-events:none}
+  #seal.broken .l{transform:translate(-45%,35%) rotate(-28deg);opacity:0}
+  #seal.broken .r{transform:translate(45%,35%) rotate(28deg);opacity:0}
+  @keyframes beat{50%{scale:1.07}}
+  #hint{width:100%;text-align:center;color:#cdb8b0;font:italic 17px Georgia,serif;transition:opacity .4s;z-index:1}
+  #env.gone #back,#env.gone #front,#env.gone #flap,#env.gone #hint{opacity:0;transition:opacity .6s,transform .8s}
+  #sound{position:fixed;z-index:9;right:12px;top:calc(12px + env(safe-area-inset-top,0px));background:#0006;
+    border:1px solid #5a3a40;border-radius:20px;color:#cdb8b0;padding:8px 14px;font:13px Georgia,serif;display:none}
+  @media (prefers-reduced-motion:reduce){#seal{animation:none}}
 </style>
 </head>
 <body>
@@ -24,6 +41,22 @@
 <canvas id="ui"></canvas>
 <button id="replay" type="button">Watch again</button>
 <p id="msg"></p>
+<button id="sound" type="button">Music on</button>
+<div id="env">
+  <div id="back"></div>
+  <canvas id="paper" width="600" height="580"></canvas>
+  <svg id="front" viewBox="0 0 300 200" preserveAspectRatio="none">
+    <path d="M0 0L150 112 0 200Z" fill="#7c1c2b"/><path d="M300 0L150 112 300 200Z" fill="#751a28"/>
+    <path d="M0 200L150 92 300 200Z" fill="#8a2131"/>
+    <path d="M0 200L150 92 300 200M6 6V194H294V6" fill="none" stroke="#c9a25c" stroke-opacity=".45"/>
+  </svg>
+  <svg id="flap" viewBox="0 0 300 124" preserveAspectRatio="none">
+    <path d="M0 0H300L162 116Q150 126 138 116Z" fill="#96273a"/>
+    <path d="M14 5H286L158 112Q150 118 142 112Z" fill="none" stroke="#c9a25c" stroke-opacity=".55"/>
+  </svg>
+  <button id="seal" type="button" aria-label="Break the seal and open the letter"></button>
+  <p id="hint">Touch the seal</p>
+</div>
 <script>
 // ── EDIT THIS ──
 const MESSAGE = [          // each entry is a paragraph; long ones wrap by themselves
@@ -41,7 +74,8 @@ const TYPE = TOTAL * 0.045;          // typing time
 const GO = 0.6 + TYPE + 3.5;         // letter breaks apart after a pause to read
 const END = GO + 8;
 const FONT = '"Courier New", Courier, monospace';
-const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+const still = false;
+let started = false;
 const $ = id => document.getElementById(id);
 const glc = $("gl"), ui = $("ui"), ctx = ui.getContext("2d"), replay = $("replay");
 const gl = glc.getContext("webgl", { antialias: false, alpha: false });
@@ -55,7 +89,26 @@ const gauss = () => Math.sqrt(-2 * Math.log(rnd())) * Math.cos(6.2832 * rnd());
 function drawCard(c, reveal) {
   const [l, t, r, b] = CARD;
   c.fillStyle = "#e4dac4"; c.fillRect(l, t, r - l, b - t);
-  c.strokeStyle = "#968264"; c.lineWidth = 2; c.strokeRect(l + 14, t + 14, r - l - 28, b - t - 28);
+  let g = 11; const q = () => (g = (g * 48271) % 2147483647) / 2147483647;
+  const shade = c.createRadialGradient(W / 2, (t + b) / 2, 80, W / 2, (t + b) / 2, 430);
+  shade.addColorStop(0, "rgba(255,250,235,.35)"); shade.addColorStop(1, "rgba(130,90,45,.3)");
+  c.fillStyle = shade; c.fillRect(l, t, r - l, b - t);
+  c.fillStyle = "rgba(120,90,50,.16)";
+  for (let i = 0; i < 2600; i++) c.fillRect(l + q() * (r - l - 2), t + q() * (b - t - 2), 1.5, 1.5);
+  c.strokeStyle = "#a8894f"; c.lineWidth = 3; c.strokeRect(l + 14, t + 14, r - l - 28, b - t - 28);
+  c.lineWidth = 1; c.strokeRect(l + 22, t + 22, r - l - 44, b - t - 44);
+  c.lineWidth = 2;
+  for (const [x, y, dx, dy] of [[l, t, 1, 1], [r, t, -1, 1], [l, b, 1, -1], [r, b, -1, -1]]) {
+    const at = (a, e) => [x + dx * a, y + dy * e];
+    c.beginPath(); c.moveTo(...at(32, 82));
+    c.bezierCurveTo(...at(36, 46), ...at(46, 36), ...at(82, 32));
+    c.moveTo(...at(32, 56)); c.bezierCurveTo(...at(54, 56), ...at(56, 54), ...at(56, 32)); c.stroke();
+  }
+  for (const y of [t + 52, b - 52]) {
+    c.beginPath(); c.moveTo(W / 2 - 90, y); c.lineTo(W / 2 - 14, y); c.moveTo(W / 2 + 14, y); c.lineTo(W / 2 + 90, y); c.stroke();
+    c.fillStyle = "#96232d"; c.beginPath();
+    c.moveTo(W / 2, y - 8); c.lineTo(W / 2 + 8, y); c.lineTo(W / 2, y + 8); c.lineTo(W / 2 - 8, y); c.fill();
+  }
   // wrap each paragraph, using the largest font size that fits the card
   let size = 36, rows, gap, height;
   for (;; size--) {
@@ -71,7 +124,7 @@ function drawCard(c, reveal) {
       rows.push([line, p]);
     });
     height = rows.length * gap + (MESSAGE.length - 1) * size * 0.6;
-    if (height <= b - t - 60 || size <= 14) break;
+    if (height <= b - t - 150 || size <= 14) break;
   }
   c.textAlign = "left"; c.textBaseline = "middle";
   let y = (t + b - height) / 2 + gap / 2, prev = 0;
@@ -267,14 +320,14 @@ let zoom = 0, zoomTo = 0, amount = 0, drawnZoom = 0, touched = false, pinch = 0;
 const formed = () => still || t > GO + 4;
 const setZoom = v => { if (formed()) { zoomTo = v; touched = true; } };
 function loop(now) {
-  if (last) t += Math.min((now - last) / 1000, .05);   // pauses cleanly in background tabs
+  if (last && started) t += Math.min((now - last) / 1000, .05);   // pauses cleanly in background tabs
   if (formed() && !touched && t > GO + 9) zoomTo = 1;   // opens by itself if nobody taps
   const step = last ? Math.min((now - last) / 1600, .04) : 0;
   amount += Math.max(-step, Math.min(step, zoomTo - amount));
   zoom = amount * amount * (3 - 2 * amount);
   last = now;
   const time = still ? Math.max(t, END) : t;
-  drawUI(time);
+  if (started) drawUI(time);
   replay.classList.toggle("on", !still && t > END);
 
   gl.viewport(0, 0, glc.width, glc.height);
@@ -304,7 +357,7 @@ function uniform(p, time) {
   gl.uniform2f(gl.getUniformLocation(p, "res"), glc.width, glc.height);
 }
 
-replay.onclick = () => { t = 0; zoomTo = amount = zoom = 0; touched = false; dirty = true; };
+replay.onclick = () => location.reload();   // back to the sealed envelope
 // tap to zoom in or out; pinch and mouse wheel work too
 const spread = e => Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY);
 let pinched = false;
@@ -315,12 +368,108 @@ ui.addEventListener("touchmove", e => {
 ui.addEventListener("click", () => { if (!pinched) setZoom(zoomTo ? 0 : 1); pinched = false; });
 ui.addEventListener("wheel", e => setZoom(e.deltaY < 0 ? 1 : 0), { passive: true });
 addEventListener("resize", resize);
+
+// ── violin: an original melody synthesised in the browser ──
+let audio, master, nextBar = 0, muted = false;
+const hz = n => 440 * 2 ** ((n - 69) / 12);
+function note(n, at, len, vol, vib) {
+  const amp = audio.createGain(), lp = audio.createBiquadFilter();
+  lp.type = "lowpass"; lp.frequency.value = vib ? 2400 : 900;
+  amp.gain.setValueAtTime(0, at);
+  amp.gain.linearRampToValueAtTime(vol, at + .35);
+  amp.gain.setValueAtTime(vol, at + len - .1);
+  amp.gain.linearRampToValueAtTime(0, at + len + .4);
+  lp.connect(amp); amp.connect(master);
+  const lfo = audio.createOscillator(), depth = audio.createGain();
+  lfo.frequency.value = 5.3; depth.gain.setValueAtTime(0, at);
+  depth.gain.linearRampToValueAtTime(vib ? hz(n) * .008 : 0, at + .8);
+  lfo.connect(depth);
+  for (const d of [-4, 4]) {
+    const o = audio.createOscillator();
+    o.type = "sawtooth"; o.frequency.value = hz(n); o.detune.value = d;
+    depth.connect(o.frequency); o.connect(lp); o.start(at); o.stop(at + len + .5);
+  }
+  lfo.start(at); lfo.stop(at + len + .5);
+}
+function schedule() {
+  const chords = [[50,57,66],[45,57,64],[47,59,66],[42,57,61],[43,55,62],[50,57,66],[43,59,62],[45,57,64]];
+  const tune = [[78,81],[76,73],[74,78],[73,69],[71,74],[69,74],[79,78],[76]];
+  while (nextBar < audio.currentTime + 1.5) {
+    const i = Math.round(nextBar / 3.6) % 8, beat = 3.6 / tune[i].length;
+    chords[i].forEach(n => note(n, nextBar, 3.5, .025, false));
+    tune[i].forEach((n, k) => note(n, nextBar + k * beat, beat, .07, true));
+    nextBar += 3.6;
+  }
+}
+function startMusic() {
+  const AC = window.AudioContext || window.webkitAudioContext;
+  if (!AC) return;
+  if (navigator.audioSession) navigator.audioSession.type = "playback";
+  audio = new AC(); audio.resume();
+  master = audio.createGain(); master.gain.value = .9; master.connect(audio.destination);
+  const echo = audio.createDelay(), back = audio.createGain();   // a little room around the violin
+  echo.delayTime.value = .23; back.gain.value = .32;
+  master.connect(echo); echo.connect(back); back.connect(echo); back.connect(audio.destination);
+  nextBar = Math.ceil(audio.currentTime / 3.6) * 3.6; schedule(); setInterval(schedule, 400);
+  $("sound").style.display = "block";
+}
+$("sound").onclick = () => {
+  muted = !muted; master.gain.value = muted ? 0 : .9;
+  muted ? audio.suspend() : audio.resume();
+  $("sound").textContent = muted ? "Music off" : "Music on";
+};
+document.addEventListener("visibilitychange", () => { if (audio && !muted) document.hidden ? audio.suspend() : audio.resume(); });
+
+// ── envelope ──
+const env = $("env"), paper = $("paper"), seal = $("seal");
+const pc = paper.getContext("2d");
+pc.translate(-CARD[0], -CARD[1]); drawCard(pc, 0);
+const wax = `<svg viewBox="0 0 100 100"><path fill="#b98a3e" d="M50 3C63 1 70 12 81 16S99 36 96 49 97 72 84 80 68 99 52 96 27 97 18 85 1 66 4 51 3 27 17 18 36 3 50 3Z"/>
+  <circle cx="50" cy="50" r="33" fill="#a5762f" stroke="#e4c381" stroke-width="2.5"/>
+  <g fill="none" stroke="#f0d79c" stroke-width="3" stroke-linecap="round"><path d="M50 46c6-1 8 7 2 9s-12-2-10-9 11-11 17-6 7 15-2 20-21 1-22-10"/><path d="M31 40c4-12 20-18 32-9M69 45c3 13-7 26-21 24"/></g></svg>`;
+seal.innerHTML = wax.replace("<svg", '<svg class="l"') + wax.replace("<svg", '<svg class="r"');
+let E, opening = false;
+const box = (id, x, y, w, h) => Object.assign($(id).style, { left: x + "px", top: y + "px", width: w + "px", height: h + "px" });
+const place = (x, y, w) => paper.style.transform = `translate(${x}px,${y}px) scale(${w / 600})`;
+function layout() {
+  if (opening) return;
+  const w = Math.min(innerWidth * .88, 380, innerHeight * .7), h = w * .66;
+  E = { x: (innerWidth - w) / 2, y: innerHeight * .56 - h / 2, w, h };
+  box("back", E.x, E.y, w, h); box("front", E.x, E.y, w, h); box("flap", E.x, E.y, w, h * .62);
+  box("seal", E.x + w / 2 - w * .11, E.y + h * .58 - w * .11, w * .22, w * .22);
+  $("hint").style.top = E.y + h + 28 + "px";
+  paper.style.transition = "none";                        // no glide on load or rotate
+  place(E.x + w * .2, E.y + h * .06, w * .6);
+  paper.offsetWidth; paper.style.transition = "";
+}
+const wait = ms => new Promise(done => setTimeout(done, ms));
+async function open() {
+  if (opening) return;
+  opening = true; startMusic();
+  seal.classList.add("broken"); $("hint").style.opacity = 0;
+  await wait(550);
+  $("flap").style.transform = "rotateX(180deg)";
+  await wait(420); $("flap").style.zIndex = 1;
+  await wait(450);
+  place(E.x + E.w * .2, E.y - E.w * .6, E.w * .6);          // slide out of the envelope
+  await wait(1000);
+  paper.style.zIndex = 6; env.classList.add("gone");
+  const k = Math.min(innerWidth / W, innerHeight / H);      // grow into the reading position
+  place((innerWidth - W * k) / 2 + CARD[0] * k, (innerHeight - H * k) / 2 + CARD[1] * k, 600 * k);
+  await wait(950);
+  t = .6; started = true; dirty = true;
+  if (!gl) drawUI(GO - .1);
+  requestAnimationFrame(() => requestAnimationFrame(() => env.remove()));
+}
+seal.onclick = open;
+addEventListener("resize", layout);
+layout();
 if (gl) {
   glc.addEventListener("webglcontextlost", e => e.preventDefault());
   glc.addEventListener("webglcontextrestored", () => location.reload());
   init(); resize(); requestAnimationFrame(loop);
 } else {                       // very old phones: show the letter only
-  resize(); drawUI(GO - 0.1);
+  resize();
 }
 </script>
 </body>
